@@ -1,0 +1,48 @@
+# ============================================================
+# 全局配置文件：所有“固定数字”都放这里，代码里不要到处写死
+# 改实验参数时，只改这个文件
+# ============================================================
+
+# 音频统一采样率：Whisper 要求 16000Hz
+sample_rate: 16000
+
+# 预训练模型名字（第一次运行会自动从网上下载，需要联网）
+whisper_model: "medium"      # 转写 + 声音 embedding（同一个 Whisper 模型两用）
+text_model: "xlm-roberta-base"
+# 声音 embedding 直接来自上面的 Whisper-medium encoder，不再需要单独的声音编码器
+# Audio embeddings come directly from the Whisper-medium encoder above; no separate audio encoder is needed.
+
+# 各路特征的维度（数字个数）
+audio_dim: 1024        # Whisper-medium 一段声音片段 -> 1024 个数字
+text_dim: 768          # 一段文字片段 -> 768 个数字
+project_dim: 256       # 两层 MLP 投影到统一维度，方便融合
+pause_hidden_dim: 32   # 停顿小网络中间层宽度
+
+# 停顿残差融合系数：r = h_base + alpha * delta
+alpha: 0.2
+dropout: 0.2
+
+# 是否启用两个陪练头（音频头、文字头）：true=论文三头加权损失；false=只训练主头（更简单、更好懂）。
+# Whether to enable the two auxiliary heads: true=paper's three-head weighted loss; false=main head only (simpler).
+use_aux_heads: true
+
+# 训练参数
+# 论文 batch_size 为 16；8GB 显存若显存不足，可改小（如 4、2、1）
+batch_size: 16
+max_epochs: 30
+gradient_clip: 1.0
+classification_lr: 0.001
+regression_lr: 0.0003
+early_stop_patience: 5 # 验证成绩连续 5 轮不进步就停
+
+# 没有 GPU 时可改成 "cpu"（会很慢）
+device: "cuda"
+
+# 路径（都相对项目根目录，不需要改）
+metadata_path: "data/metadata.csv"
+audio_dir: "data/raw/audio"
+transcript_dir: "data/transcripts"
+feature_dir: "data/features"
+model_dir: "outputs/models"
+log_dir: "outputs/logs"
+figure_dir: "outputs/figures"

@@ -1,0 +1,22 @@
+# ============================================================
+# 依赖清单
+# 【重要】torch 和 torchaudio 不要直接用本文件安装！
+# 先去 PyTorch 官网 https://pytorch.org/get-started/locally/
+# 按自己的 CUDA 版本复制安装命令，例如：
+#   pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu121
+# 装好 torch 后，再执行：
+#   pip install -r requirements.txt
+# ============================================================
+
+openai-whisper
+transformers
+sentencepiece
+soundfile
+numpy
+pandas
+scipy
+scikit-learn
+pyyaml
+tqdm
+matplotlib
+pytest
