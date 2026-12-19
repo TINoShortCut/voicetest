@@ -10,6 +10,7 @@ import pandas as pd
 import torch
 from torch.utils.data import DataLoader
 
+from src.data_adapter import load_standard_table
 from src.dataset import (
     RecordingDataset,
     collate_fn,
@@ -117,17 +118,31 @@ def plot_curves(history, save_path):
     plt.close()
 
 
-def fit(cfg, task):
+def fit(cfg, task, resume=False):
     """管理整个训练过程：数据划分 -> 训练 -> 验证 -> 早停 -> 保存最佳模型。
     Manage the whole training process: data split -> train -> validate ->
     early stop -> save the best model.
+
+    参数 / Parameters
+    ----
+    resume : 是否从断点接着跑。True 且存在断点文件时，恢复模型、优化器和轮数；
+             没有断点文件则从头开始。
+             Whether to resume from a checkpoint. When True and a checkpoint
+             exists, the model, optimizer and epoch are restored; otherwise it
+             starts from scratch.
     """
     # 语法/Grammar: torch.cuda.is_available() 返回布尔值，显卡不可用就退回 "cpu"。
     # is_available returns a bool; fall back to CPU if the GPU is missing.
     device = cfg["device"] if torch.cuda.is_available() else "cpu"
-    # metadata_path 已在 config.py 里转成绝对路径，直接用
-    # metadata_path is already absolute (converted in config.py).
-    metadata = pd.read_csv(cfg["metadata_path"])
+    # 优先用自带的训练表；没有配置就退回旧的单一表，保持向后兼容
+    # Prefer the dedicated training table; fall back to the old single table
+    # when it is not configured, for backward compatibility.
+    train_table = cfg.get("train_metadata_path", cfg["metadata_path"])
+    # 走适配层读取训练表，原始列名（tkdname/dx/mmse）会被自动翻译
+    # Read the training table through the adapter; original columns
+    # (tkdname/dx/mmse) are translated automatically.
+    metadata = load_standard_table(train_table, cfg)
+    print(f"训练只读取 / Training reads only: {train_table}（共 {len(metadata)} 条 / rows）")
     train_meta, val_meta = split_by_participant(metadata)
 
     # 语法/Grammar（DataLoader）:
@@ -153,11 +168,11 @@ def fit(cfg, task):
     # Adam is the optimizer; parameters hands over trainable weights; lr is the step size.
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)
 
-    history = {"train_loss": [], "val_loss": []}
-    best_val_loss = float("inf")
-    patience_left = cfg["early_stop_patience"]
-
+    # 两个模型文件：best 只存最佳版本；resume 是断点，每轮都刷新，用来“接着跑”
+    # Two model files: best stores only the best version; resume is the checkpoint
+    # refreshed every epoch and used to continue.
     model_path = Path(cfg["model_dir"]) / f"best_{task}.pt"
+    resume_path = Path(cfg["model_dir"]) / f"resume_{task}.pt"
     curve_path = Path(cfg["figure_dir"]) / f"loss_curve_{task}.png"
     log_path = Path(cfg["log_dir"]) / f"train_{task}.json"
     # 保存前确保输出目录都存在（连上级一起建、已存在不报错）。
@@ -166,7 +181,27 @@ def fit(cfg, task):
     curve_path.parent.mkdir(parents=True, exist_ok=True)
     log_path.parent.mkdir(parents=True, exist_ok=True)
 
-    for epoch in range(1, cfg["max_epochs"] + 1):
+    # 默认从第 1 轮开始；要求续训且断点存在时，把模型、优化器、轮数全部恢复
+    # By default start at epoch 1; when resuming and a checkpoint exists, restore
+    # the model, optimizer and epoch all together.
+    history = {"train_loss": [], "val_loss": []}
+    best_val_loss = float("inf")
+    patience_left = cfg["early_stop_patience"]
+    start_epoch = 1
+
+    if resume and resume_path.exists():
+        checkpoint = torch.load(resume_path, map_location=device, weights_only=False)
+        model.load_state_dict(checkpoint["model_state"])
+        optimizer.load_state_dict(checkpoint["optimizer_state"])
+        history = checkpoint["history"]
+        best_val_loss = checkpoint["best_val_loss"]
+        patience_left = checkpoint["patience_left"]
+        start_epoch = checkpoint["epoch"] + 1
+        print(f"从断点恢复 / Resuming from checkpoint：已完成 {checkpoint['epoch']} 轮，下一轮从 epoch {start_epoch} 开始")
+    elif resume:
+        print(f"没找到断点文件 / No checkpoint found: {resume_path}，从头开始 / starting from scratch")
+
+    for epoch in range(start_epoch, cfg["max_epochs"] + 1):
         train_loss = train_one_epoch(
             model, train_loader, optimizer, task, device, cfg["gradient_clip"]
         )
@@ -194,12 +229,39 @@ def fit(cfg, task):
             )
         else:
             patience_left -= 1
-            if patience_left <= 0:
-                print(f"验证损失连续 {cfg['early_stop_patience']} 轮没进步，提前停止。 / Validation loss has not improved for {cfg['early_stop_patience']} epochs; stopping early.")
-                break
+
+        # 每轮结束都刷新断点（含优化器状态和当前轮数），这样手动 Ctrl+C 后能从这一轮接着跑
+        # Refresh the checkpoint every epoch (with optimizer state and current epoch)
+        # so a manual Ctrl+C lets training continue from this epoch.
+        torch.save(
+            {
+                "model_state": model.state_dict(),
+                "optimizer_state": optimizer.state_dict(),
+                "epoch": epoch,
+                "best_val_loss": best_val_loss,
+                "patience_left": patience_left,
+                "history": history,
+                "task": task,
+                "config": cfg,
+                "stats": stats,
+                "val_records": val_records,
+            },
+            resume_path,
+        )
+
+        if patience_left <= 0:
+            print(f"验证损失连续 {cfg['early_stop_patience']} 轮没进步，提前停止。 / Validation loss has not improved for {cfg['early_stop_patience']} epochs; stopping early.")
+            break
 
     plot_curves(history, curve_path)
     with open(log_path, "w", encoding="utf-8") as f:
         json.dump(history, f, indent=2)
+
+    # 正常跑完（早停或跑满）后删掉断点，避免下次新训练误续；手动中断时不会走到这里
+    # Delete the checkpoint after a normal finish so a later fresh run does not
+    # resume by mistake; a manual interruption never reaches here.
+    if resume_path.exists():
+        resume_path.unlink()
+
     print(f"最佳模型已保存 / Best model saved: {model_path}")
     return model_path

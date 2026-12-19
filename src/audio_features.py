@@ -13,10 +13,11 @@ into 1024 numbers.
   1024-dimensional segment vector.
 
 注意 / Note:
-  Whisper 标准窗口是 30 秒。这里用 pad_or_trim 对齐到 30 秒，
-  超过 30 秒的录音尾部会被截掉（迷你测试版音频较短，无影响）。
-  The standard Whisper window is 30 s. pad_or_trim aligns to 30 s here; the
-  tail of a recording longer than 30 s is trimmed (the short test audio is fine).
+  Whisper 单个窗口是 30 秒。这里用滑动窗口把整段录音按 30 秒切块、逐块过 encoder，
+  再把帧向量沿时间拼接，因此超过 30 秒的录音也能完整覆盖，不再截断尾部。
+  A Whisper window is 30 s. We slide the window across the whole recording,
+  encode each 30-second block and concatenate the frames, so recordings longer
+  than 30 s are fully covered with no trimmed tail.
 """
 import numpy as np
 import torch
@@ -50,6 +51,7 @@ def extract_whisper_embeddings(whisper_model, audio, segments, device):
     segments      : Whisper 片段列表，每个含 start/end（秒）
     segments      : list of Whisper segments, each with start/end (seconds)
     device        : "cuda" 或 "cpu"
+    device        : "cuda" or "cpu"
 
     返回 / Returns
     ----
@@ -68,21 +70,42 @@ def extract_whisper_embeddings(whisper_model, audio, segments, device):
     # Hardcode 0.02 s (320 samples / 16000 Hz) directly; simpler than getattr fallbacks.
     time_per_token = 0.02
 
-    # 语法/Grammar: whisper.pad_or_trim 把音频补齐或截断到 Whisper 的 30 秒标准长度。
-    # pad_or_trim pads or trims audio to Whisper's standard 30-second length.
-    audio_aligned = whisper.pad_or_trim(audio)
-    # 语法/Grammar: log_mel_spectrogram 把波形转成对数梅尔谱 [80, 帧数]；.to(device) 搬上显卡。
-    # log_mel_spectrogram turns waveform into a log-mel spectrogram; to moves it to the device.
-    mel = whisper.log_mel_spectrogram(audio_aligned).to(device)
-    # 语法/Grammar（PyTorch）:
-    #   with torch.no_grad() 关闭梯度记录，推理时省显存、提速；
-    #   .unsqueeze(0) 在最前面加一个批次维度（[80,3000] -> [1,80,3000]）；
-    #   encoder 输出 [1,1500,1024]，.squeeze(0) 去掉批次维回到 [1500,1024]。
-    #   no_grad disables gradient tracking; unsqueeze adds a batch dim; squeeze removes it.
-    with torch.no_grad():
-        frame_vectors = whisper_model.encoder(mel.unsqueeze(0)).squeeze(0)
-    # frame_vectors: [帧数 frames, 1024]，30 秒共 1500 帧
-    # frame_vectors: [frames, 1024]; 1500 frames for 30 s.
+    # 滑动窗口 / Sliding window：每次取 30 秒过 encoder，逐块编码再拼接，支持长音频。
+    # Encode 30-second chunks in a loop and concatenate them, so recordings longer
+    # than 30 s are fully covered instead of being trimmed.
+    # 新版 whisper（20250625 起）把这些常量放在 whisper.audio 子模块下，
+    # 顶层不再有 whisper.N_SAMPLES，所以这里显式导入 whisper.audio 再取值。
+    # Newer whisper puts these constants under the whisper.audio submodule and no
+    # longer exposes whisper.N_SAMPLES at the top level, so import it explicitly.
+    import whisper.audio
+
+    window_samples = whisper.audio.N_SAMPLES              # 480000 个采样点 = 30 秒 / 480000 = 30 s
+    samples_per_token = whisper.audio.N_SAMPLES_PER_TOKEN # 320 个采样点 = 每个 token 0.02 秒 / 320 = 0.02 s per token
+    total_samples = audio.shape[0]
+    chunks = []
+    seek = 0
+    while seek < total_samples:
+        # 语法/Grammar: audio[seek:] 从当前位置开始；pad_or_trim 自动把最后不足 30 秒的块补零。
+        # audio[seek:] starts here; pad_or_trim zero-pads the final short block.
+        block = whisper.pad_or_trim(audio[seek:])
+        # 语法/Grammar: log_mel_spectrogram 把波形转成对数梅尔谱 [80, 3000]；.to(device) 搬上显卡。
+        # log_mel_spectrogram turns the block into a log-mel spectrogram; to moves it to the device.
+        mel = whisper.log_mel_spectrogram(block).to(device)
+        # 语法/Grammar（PyTorch）: no_grad 关闭梯度记录省显存；unsqueeze 加批次维；encoder 输出 [1,1500,1024]，squeeze 回到 [1500,1024]。
+        # no_grad saves memory; unsqueeze adds a batch dim; the encoder gives [1,1500,1024], squeeze removes the batch dim.
+        with torch.no_grad():
+            frames = whisper_model.encoder(mel.unsqueeze(0)).squeeze(0)
+        chunks.append(frames)
+        seek += window_samples
+
+    # 所有窗口沿时间拼接 / Concatenate all chunks along the time axis.
+    frame_vectors = torch.cat(chunks, dim=0)
+    # 去掉最后窗口因补零产生的尾部假帧，只保留真实时长对应的 token。
+    # Drop the zero-padded tail frames of the last block, keeping only real-duration tokens.
+    real_frames = int(np.ceil(total_samples / samples_per_token))
+    frame_vectors = frame_vectors[:real_frames]
+    # frame_vectors: [帧数 frames, 1024]，覆盖整段录音；每个 token 0.02 秒。
+    # frame_vectors: [frames, 1024] covering the whole recording; 0.02 s per token.
 
     n_frames = frame_vectors.shape[0]
     rows = []

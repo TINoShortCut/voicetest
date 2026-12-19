@@ -47,6 +47,9 @@ def load_config(config_path=None):
     # The comma-separated values in parentheses form a tuple; keys are taken one by one.
     for key in (
         "metadata_path",
+        "train_metadata_path",
+        "test_metadata_path",
+        "test_truth_path",
         "audio_dir",
         "transcript_dir",
         "feature_dir",

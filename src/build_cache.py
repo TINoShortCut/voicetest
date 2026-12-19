@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 
 from src import text_features, transcribe
+from src.data_adapter import load_standard_table
 from src.features import extract_features_for_audio
 
 
@@ -92,13 +93,27 @@ def process_recording(row, cfg, whisper_model, text_encoder):
     return save_path
 
 
-def process_all_recordings(cfg):
-    """按 metadata.csv 批量处理全部录音。
-    Process all recordings in a batch according to metadata.csv.
+def process_all_recordings(cfg, metadata_path=None):
+    """按 metadata 批量处理全部录音。
+    Process all recordings in a batch according to a metadata table.
+
+    参数 / Parameters
+    ----
+    cfg           : 配置字典 / config dict
+    metadata_path : 可选，指定要读的表（绝对路径）。不传则用旧的默认表，
+                    保证原来的步骤 2 行为不变。
+                    Optional table to read (absolute path). If omitted, the old
+                    default table is used, keeping the original step 2 behavior.
     """
     # metadata_path 已在 config.py 里转成绝对路径，直接用
-    # metadata_path is already absolute (converted in config.py).
-    metadata = pd.read_csv(cfg["metadata_path"])
+    # A metadata path is already absolute (converted in config.py).
+    if metadata_path is None:
+        metadata_path = cfg["metadata_path"]
+    # 走适配层：自动识别 tkdname/mmse/dx 等原始列名并翻译成标准字段
+    # Go through the adapter: recognize original columns such as tkdname/mmse/dx
+    # and translate them into standard fields.
+    metadata = load_standard_table(metadata_path, cfg)
+    print(f"读取数据表 / Reading table: {metadata_path}（共 {len(metadata)} 条 / rows）")
 
     print("加载 Whisper（转写 + 声音 embedding）... / Loading Whisper (transcription + audio embedding) ...")
     whisper_model = transcribe.load_whisper_model(
@@ -110,11 +125,30 @@ def process_all_recordings(cfg):
     )
 
     saved = []
+    missing = []
     # 语法/Grammar: .iterrows() 逐行遍历，返回"行号, 行"；行号用 _ 忽略。
     # iterrows walks rows one by one, yielding index and row; the index is ignored.
     for _, row in metadata.iterrows():
+        # 先确认音频文件真的在，再让 Whisper/ffmpeg 去读；
+        # 缺失就跳过并记录，避免一个坏文件让整批任务崩掉、也避免 ffmpeg 甩难懂的长报错。
+        # Check the file exists before Whisper/ffmpeg reads it; if missing, skip and
+        # record it so one bad file neither crashes the whole batch nor dumps a long error.
+        audio_path = Path(cfg["project_root"]) / row["audio_path"]
+        if not audio_path.exists():
+            print(f"跳过（找不到音频文件）/ Skipping (audio not found): {audio_path}")
+            missing.append(str(audio_path))
+            continue
+
         print(f"处理 / Processing {row['recording_id']} ...")
         path = process_recording(row, cfg, whisper_model, text_encoder)
         saved.append(path)
-    print(f"全部完成，共保存 {len(saved)} 个特征文件。 / All done; {len(saved)} feature files saved.")
+
+    print(
+        f"完成：保存 {len(saved)} 个特征文件，缺失跳过 {len(missing)} 个。 / "
+        f"Done: {len(saved)} feature files saved, {len(missing)} missing (skipped)."
+    )
+    if missing:
+        print("缺失文件清单 / Missing files:")
+        for m in missing:
+            print("  - " + m)
     return saved

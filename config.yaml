@@ -6,6 +6,18 @@
 # 音频统一采样率：Whisper 要求 16000Hz
 sample_rate: 16000
 
+# 适配你原始 csv 的两个设置 / Two settings for adapting your original csv:
+# 自动检测语言：true=每段录音先判断是中文还是英文再转写（中英混合、含粤语时用这个）
+# Auto-detect language: when true, each recording is detected before transcription
+# (use this for mixed Chinese/English data, including Cantonese).
+auto_detect_language: true
+# 自动检测关闭时，统一用这个语言（中文 zh / 英文 en）
+# Used only when auto-detect is off (zh / en).
+default_language: "en"
+# 根据 tkdname 拼 wav 文件名时用的后缀
+# Suffix used when building the wav file name from tkdname.
+audio_suffix: ".wav"
+
 # 预训练模型名字（第一次运行会自动从网上下载，需要联网）
 whisper_model: "medium"      # 转写 + 声音 embedding（同一个 Whisper 模型两用）
 text_model: "xlm-roberta-base"
@@ -40,6 +52,15 @@ device: "cuda"
 
 # 路径（都相对项目根目录，不需要改）
 metadata_path: "data/metadata.csv"
+# 自带 train/test 划分时使用：训练表（含真实标签）、测试表（标签可先占位）
+# Used when you bring your own train/test split: training table (with real labels)
+# and test table (labels may be placeholders).
+train_metadata_path: "data/train_metadata.csv"
+test_metadata_path: "data/test_metadata.csv"
+# 测试集真实答案表，由你自己保管，只在最后对答案时读取，绝不参与训练
+# The ground-truth answer table for the test set; kept by you and read only at
+# final scoring, never used during training.
+test_truth_path: "data/test_truth.csv"
 audio_dir: "data/raw/audio"
 transcript_dir: "data/transcripts"
 feature_dir: "data/features"

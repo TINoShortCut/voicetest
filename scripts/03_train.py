@@ -4,6 +4,8 @@ Step 3: train the model.
 用法 / Usage:
   python scripts/03_train.py --task classification
   python scripts/03_train.py --task regression
+  # 中断后接着跑（加 --resume）/ continue after an interruption (add --resume)
+  python scripts/03_train.py --task classification --resume
 """
 import argparse
 import sys
@@ -24,13 +26,18 @@ def parse_args():
         required=True,
         help="classification=分类任务 / classification task; regression=MMSE 回归任务 / MMSE regression task",
     )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="从上次中断的断点接着跑；没有断点时自动从头开始",
+    )
     return parser.parse_args()
 
 
 def main():
     args = parse_args()
     cfg = load_config()
-    fit(cfg, args.task)
+    fit(cfg, args.task, resume=args.resume)
 
 
 if __name__ == "__main__":

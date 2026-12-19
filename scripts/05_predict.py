@@ -23,7 +23,8 @@ def parse_args():
     )
     parser.add_argument("--audio", required=True, help="录音文件路径（相对项目根或绝对路径）/ Path to the recording (relative to project root or absolute)")
     parser.add_argument(
-        "--language", default="zh", choices=["zh", "en"], help="录音语言 / Recording language"
+        "--language", default="auto", choices=["auto", "zh", "en"],
+        help="auto=自动检测语言（默认）；zh=中文；en=英文",
     )
     parser.add_argument(
         "--threshold", type=float, default=0.0, help="分类阈值，回归任务忽略 / Classification threshold; ignored for regression"
@@ -43,9 +44,11 @@ def main():
 
     model_path = Path(cfg["model_dir"]) / f"best_{args.task}.pt"
     model, task, device = load_trained_model(model_path, cfg)
+    # auto 映射成 None，交给 Whisper 自动检测 / map auto to None for Whisper detection
+    language = None if args.language == "auto" else args.language
     result = predict_audio(
         audio_path, cfg, model, task, device,
-        language=args.language, threshold=args.threshold,
+        language=language, threshold=args.threshold,
     )
 
     print(f"\n转写文字 / Transcribed text: {result.get('text', '')}")

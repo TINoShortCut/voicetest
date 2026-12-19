@@ -2,7 +2,7 @@ __pycache__/
 *.py[cod]
 .venv/
 venv/
-
+voice261130/
 *.wav
 *.mp3
 *.flac
@@ -10,7 +10,7 @@ venv/
 data/
 dataset/
 raw/
-
+ds_voice/
 *.pt
 *.pth
 *.ckpt
@@ -21,4 +21,5 @@ raw/
 .idea/
 *.log
 *.whl
-*.md
+outputs/
+support/

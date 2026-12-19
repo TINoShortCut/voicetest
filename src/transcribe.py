@@ -27,7 +27,7 @@ def load_whisper_model(model_name="medium", device="cuda"):
     return whisper.load_model(model_name, device=device)
 
 
-def transcribe_one(model, audio_path, language="zh"):
+def transcribe_one(model, audio_path, language=None):
     """转写一段录音。
     Transcribe one recording.
 
@@ -37,8 +37,8 @@ def transcribe_one(model, audio_path, language="zh"):
     model      : the model returned by load_whisper_model
     audio_path : 录音文件路径，例如 data/raw/audio/p001_1.wav
     audio_path : path to the recording, e.g. data/raw/audio/p001_1.wav
-    language   : "zh" 中文 / "en" 英文
-    language   : "zh" Chinese / "en" English
+    language   : None=自动检测语言（中英混合时用）；也可手动指定 "zh" 中文 / "en" 英文
+    language   : None = auto-detect (for mixed data); or force "zh"/"en"
 
     返回 Whisper 的原始 result，里面有 / Returns Whisper's raw result, which contains:
       text     : 整段文字 / the full text
@@ -46,8 +46,9 @@ def transcribe_one(model, audio_path, language="zh"):
       segments : a list of segments, each with start/end/text and words
     """
     # 语法/Grammar: model.transcribe(...) 是 Whisper 模型自带的方法，返回一个字典。
-    # 多个参数用逗号隔开；word_timestamps=True 要求返回每个词的时间。
-    # model.transcribe is a Whisper method returning a dict; word_timestamps asks for word times.
+    # language=None 时 Whisper 会先检测语言再转写；word_timestamps 要求返回每个词的时间。
+    # model.transcribe is a Whisper method returning a dict; with language=None Whisper
+    # detects the language first; word_timestamps asks for per-word times.
     result = model.transcribe(
         str(audio_path),
         language=language,
